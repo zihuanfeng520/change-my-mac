@@ -197,33 +197,97 @@ class MacChangerController(
 
     fun restoreOriginalMac() {
         if (isBusy) return
-        val savedOriginal = macManager.getOriginalMac()
-        if (savedOriginal.isNullOrBlank()) {
-            appendError("無法還原", "尚未備份原廠 MAC 位址，請先手動抓取原廠 MAC。")
+        if (rootStatus != RootStatus.GRANTED) {
+            appendError("權限不足", "尚未取得 Root 權限，無法執行一鍵還原原廠 MAC。")
             return
         }
-        executeMacChangeFlow(
-            targetMac = savedOriginal,
-            enableHookSpoof = false,
-            actionName = "一鍵還原原廠 MAC"
-        )
+        val savedOriginal = macManager.getOriginalMac()
+        scope.launch {
+            isBusy = true
+            busyMessage = "正在還原原廠 MAC..."
+            appendInfo(
+                "一鍵還原原廠 MAC",
+                if (savedOriginal != null) {
+                    "關閉 LSPosed 偽裝並還原至原廠 MAC（備份值：$savedOriginal）"
+                } else {
+                    "尚未有原廠備份紀錄，將關閉 LSPosed 偽裝並重載 Wi-Fi 以從硬體讀取真原廠 MAC"
+                }
+            )
+
+            // 1) 先將 LSPosed 偽裝設為 OFF，解除 system_server 攔截
+            val synced = macManager.syncHookConfig(spoofMac = null) { res ->
+                appendShellResult(res)
+            }
+            if (!synced) {
+                appendError("關閉 Hook 偽裝失敗", "寫入 ${XposedBridgeStatus.HOOK_CONFIG_PATH} 失敗。")
+            }
+
+            // 2) 若有備份原廠 MAC 則走完整 ip link + Wi-Fi 重載；若無備份則重載 Wi-Fi 由硬體重新載入
+            if (savedOriginal != null) {
+                macManager.applyMacAddress(savedOriginal) { res ->
+                    appendShellResult(res)
+                }
+            } else {
+                macManager.reloadWifiService { res ->
+                    appendShellResult(res)
+                }
+            }
+
+            appendInfo("等待網路介面就緒", "已關閉偽裝並重載 Wi-Fi，等待 3 秒後讀取硬體原廠 MAC...")
+            delay(3000L)
+
+            val refreshed = refreshCurrentMacInternal()
+            val sysfsMac = macManager.readSysfsMac { appendShellResult(it) }
+            val hardwareMac = sysfsMac ?: refreshed
+
+            if (hardwareMac != null) {
+                if (savedOriginal == null) {
+                    macManager.overwriteOriginalMac(hardwareMac)
+                    originalMac = macManager.getOriginalMac()
+                    appendSuccess("已自動補回原廠 MAC 備份", "已從系統還原並儲存原廠 MAC：$hardwareMac")
+                } else if (!hardwareMac.equals(savedOriginal, ignoreCase = true)) {
+                    macManager.overwriteOriginalMac(hardwareMac)
+                    originalMac = macManager.getOriginalMac()
+                    appendInfo(
+                        "已自動校準原廠 MAC 紀錄",
+                        "偵測到硬體還原後的真實 MAC 為 $hardwareMac（原本備份為 $savedOriginal），已自動更正 original_mac。"
+                    )
+                }
+                appendSuccess("一鍵還原原廠 MAC 完成", "目前 wlan0 實際 MAC：$hardwareMac")
+            } else {
+                appendError("還原完成但讀取失敗", "請點右上角「重新整理」確認目前 wlan0 MAC。")
+            }
+
+            isBusy = false
+            busyMessage = ""
+        }
     }
 
     fun recaptureOriginalMac() {
         if (isBusy) return
         if (rootStatus != RootStatus.GRANTED) {
-            appendError("權限不足", "需要 Root 權限才能重新抓取 /sys/class/net/wlan0/address。")
+            appendError("權限不足", "需要 Root 權限才能重新抓取原廠 MAC。")
             return
         }
         scope.launch {
             isBusy = true
-            busyMessage = "正在重新抓取原廠 MAC..."
+            busyMessage = "關閉偽裝並重新抓取真原廠 MAC..."
+            appendInfo("重新抓取原廠 MAC", "先自動關閉 LSPosed 偽裝並重載 Wi-Fi，確保讀取到硬體真實原廠 MAC...")
+
+            // 先關閉偽裝再重載 Wi-Fi，徹底避免在偽裝狀態下誤抓假 MAC
+            macManager.syncHookConfig(spoofMac = null) { appendShellResult(it) }
+            macManager.reloadWifiService { appendShellResult(it) }
+
+            delay(3000L)
             val sysfsMac = macManager.readSysfsMac { appendShellResult(it) }
-            if (sysfsMac != null && macManager.overwriteOriginalMac(sysfsMac)) {
+            val current = refreshCurrentMacInternal()
+            val hardwareMac = sysfsMac ?: current
+
+            if (hardwareMac != null && macManager.overwriteOriginalMac(hardwareMac)) {
                 originalMac = macManager.getOriginalMac()
-                appendSuccess("已更新原廠 MAC 紀錄", "新的 original_mac = $originalMac")
+                appendSuccess("已更新真原廠 MAC 紀錄", "新的 original_mac = $originalMac")
             } else {
-                appendError("抓取失敗", "無法從 /sys/class/net/wlan0/address 取得有效 MAC 位址。")
+                appendError("抓取失敗", "無法從系統取得有效原廠 MAC 位址，請確認 Wi-Fi 已開啟後再試。")
             }
             isBusy = false
             busyMessage = ""

@@ -193,6 +193,21 @@ class MacAddressManager(context: Context) {
     }
 
     /**
+     * 僅重新開關 Wi-Fi 服務（不寫入自訂 MAC），讓底層驅動與 HAL 載入硬體原廠 MAC。
+     */
+    suspend fun reloadWifiService(onCommandExecuted: (ShellResult) -> Unit) {
+        val commands = listOf(
+            "svc wifi disable",
+            "sleep 1",
+            "svc wifi enable"
+        )
+        for (cmd in commands) {
+            val res = RootShellExecutor.execute(cmd)
+            onCommandExecuted(res)
+        }
+    }
+
+    /**
      * 依序執行 Wi-Fi 關閉 -> 停用 wlan0 -> 寫入 MAC -> 啟用 wlan0 -> 開啟 Wi-Fi。
      * 搭配 LSPosed Hook 時，svc wifi enable 會觸發 service-wifi 透過底層 HAL 正式套用目標 MAC。
      */

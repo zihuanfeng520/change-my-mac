@@ -177,8 +177,7 @@ private fun MacChangerScreen() {
                     controller.rootStatus == RootStatus.GRANTED &&
                     controller.isTargetMacValid,
                 canRestore = !controller.isBusy &&
-                    controller.rootStatus == RootStatus.GRANTED &&
-                    !controller.originalMac.isNullOrBlank(),
+                    controller.rootStatus == RootStatus.GRANTED,
                 onApply = { controller.applyTargetMac() },
                 onRestore = { controller.restoreOriginalMac() }
             )
@@ -219,7 +218,7 @@ private fun MacChangerScreen() {
             },
             text = {
                 Text(
-                    text = "可從 /sys/class/net/wlan0/address 重新抓取目前位址並覆寫原廠紀錄，或清除目前保存的 original_mac。\n\n請確認目前裝置正處於原廠 MAC 狀態，再執行重新抓取。",
+                    text = "點擊「重新抓取原廠 MAC」時，App 會自動先關閉偽裝並重載 Wi-Fi，再從硬體讀取真正的原廠 MAC 覆寫備份紀錄，不會誤抓偽裝位址。\n\n若點擊「重設清除」，之後隨時按「一鍵還原原廠 MAC」仍可從硬體還原並自動補回紀錄。",
                     fontSize = 14.sp,
                     lineHeight = 20.sp
                 )
